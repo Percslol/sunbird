@@ -64,10 +64,11 @@ pub fn apply(home: &Path, app: &Path) -> misstep::Result<()> {
       return Ok(());
    };
    let old = client(app);
+   // An unreadable version could be a newer Discord, so it is never replaced.
    if old
       .as_ref()
       .and_then(|exe| installed(exe))
-      .is_none_or(|installed| installed < version)
+      .is_some_and(|installed| installed < version)
    {
       swap(&staged, app)?;
       // A renamed executable leaves the old one, which nothing updates.
@@ -112,11 +113,20 @@ fn swap(staged: &Path, app: &Path) -> misstep::Result<()> {
       Ok(())
    });
    if let Err(err) = result {
+      let mut stuck = Vec::new();
       for (from, dest, old) in moved.into_iter().rev() {
-         let _ = fs::rename(&dest, &from);
-         if let Some(old) = old {
-            let _ = fs::rename(old, &dest);
+         let restored = fs::rename(&dest, &from)
+            .and_then(|()| old.map_or(Ok(()), |old| fs::rename(old, &dest)));
+         if restored.is_err() {
+            stuck.push(dest.display().to_string());
          }
+      }
+      if !stuck.is_empty() {
+         misstep::bail!(
+            "Sunbird couldn't install the Discord update ({err}) or put these files back, so \
+             reinstall Discord: {}",
+            stuck.join(", ")
+         );
       }
       misstep::bail!("Sunbird couldn't install the Discord update: {err}");
    }
